@@ -7,11 +7,6 @@ on:
       tag: {type: string, required: true}
       version: {type: string, required: true}
       build: {type: string, required: true}
-  # Temporary, for developing this workflow on windows-ci: workflow_call only runs from
-  # fork-release.yml, and workflow_dispatch only works once a workflow is on the default branch.
-  # Remove this trigger (and the push: block above it) once the build is green.
-  push:
-    branches: [windows-ci]
 
 env:
   BB_ROOT: C:\bb
@@ -20,17 +15,17 @@ jobs:
   windows:
     runs-on: windows-2022
     steps:
-      - name: Resolve inputs (push trigger defaults)
+      - name: Resolve inputs
         id: in
         shell: bash
         run: |
-          echo "tag=${{ inputs.tag || github.sha }}" >> "$GITHUB_OUTPUT"
-          echo "version=${{ inputs.version || '1.5.0' }}" >> "$GITHUB_OUTPUT"
-          echo "build=${{ inputs.build || '0' }}" >> "$GITHUB_OUTPUT"
+          echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          echo "build=${{ inputs.build }}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && inputs.tag || github.sha }}
+          ref: ${{ inputs.tag }}
           fetch-depth: 0
 
       - name: Submodules (the port's third-party code, the server's protobuf)
@@ -124,7 +119,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           .\tools\make-release.ps1 -Version '${{ steps.in.outputs.version }}' `
             -EventReference (Resolve-Path 'tools\release\event-reference.json') `
-            -Build '${{ steps.in.outputs.build }}' -RepoId '1467330033' `
+            -Build '${{ steps.in.outputs.build }}' -RepoId '${{ github.repository_id }}' `
             -Repo 'ludoviciphilip/BBSC-Yharnam-Together' -AllowDirty `
             -DlssSdk 'C:\bb\DLSS' -Out 'C:\bb\release'
 
