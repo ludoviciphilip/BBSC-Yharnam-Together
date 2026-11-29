@@ -1,0 +1,18 @@
+# The Windows half of fork-release.yml: the setup .exe and the portable zip (tools/make-release.ps1).
+name: Fork build (Windows)
+
+on:
+  workflow_call:
+    inputs:
+      tag: {type: string, required: true}
+      version: {type: string, required: true}
+      build: {type: string, required: true}
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - name: Not yet
+        run: |
+          echo "::error::the Windows build is not written yet"
+          exit 1

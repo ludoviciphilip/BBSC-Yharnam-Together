@@ -6,7 +6,12 @@
 #
 #   tools/make-release-linux.sh -v 1.5.1 [-g <game>/CUSA03173 | -r <Windows release zip>]
 #                               [-o out/release-linux] [--skip-port-build] [--skip-server-build]
-#                               [--no-fsr4]
+#                               [--no-fsr4] [-e event-reference.json] [--build N] [--repo-id ID]
+#
+# A fork's build (its CI, .github/workflows/release.yml): --build numbers its builds of one upstream
+# version (release-build.txt; VERSION.txt keeps the version the server compares) and --repo-id names
+# the repository whose releases its launcher updates from (release-repo.txt). -e takes the tested
+# event files' hashes from a file (CI has no game: tools/release/event-reference.json).
 #
 # The binaries link the system's libraries (SDL3, FFmpeg, protobuf, Qt 6.8+ ...), so the package
 # runs on the distribution it was built on and those close to it (built on Arch: Arch, CachyOS,
@@ -19,21 +24,26 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-version='' game='' winzip='' out="$root/out/release-linux" port_build=1 server_build=1 fsr4=1
+version='' game='' winzip='' reference='' build='' repo_id='' out="$root/out/release-linux" port_build=1 server_build=1 fsr4=1
 while (($#)); do
     case $1 in
         -v|--version) version=${2#v}; shift 2 ;;
         -g|--game-dir) game=$2; shift 2 ;;
         -r|--release-zip) winzip=$2; shift 2 ;;
+        -e|--event-reference) reference=$2; shift 2 ;;
+        --build) build=$2; shift 2 ;;
+        --repo-id) repo_id=$2; shift 2 ;;
         -o|--out) out=$2; shift 2 ;;
         --skip-port-build) port_build=0; shift ;;
         --skip-server-build) server_build=0; shift ;;
         --no-fsr4) fsr4=0; shift ;;
-        -h|--help) sed -n '3,18p' "$0"; exit 0 ;;
+        -h|--help) sed -n '3,24p' "$0"; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo 'Give the version: -v 1.5.1' >&2; exit 2; }
+[[ -z $build || $build =~ ^[0-9]+$ ]] || { echo '--build takes a number' >&2; exit 2; }
+[[ -z $repo_id || $repo_id =~ ^[0-9]+$ ]] || { echo '--repo-id takes the repository id (a number)' >&2; exit 2; }
 tag="v$version"
 name="YharnamTogether-$tag-linux-x86_64"
 step() { printf '\n== %s\n' "$*"; }
@@ -144,6 +154,14 @@ open(sys.argv[2], 'w', encoding='utf-8', newline='\n').write(json.dumps({'files'
 print(f'  {len(files)} event files from the game')
 EOF
     rm -rf -- "$made"
+elif [[ -n $reference ]]; then
+    python3 - "$reference" "$release/event-reference.json" <<'EOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding='utf-8-sig'))
+assert data.get('files'), 'no files in the reference'
+open(sys.argv[2], 'w', encoding='utf-8', newline='\n').write(json.dumps(data, indent=4) + '\n')
+print(f"  {len(data['files'])} event files from {sys.argv[1]}")
+EOF
 elif [[ -n $winzip ]]; then
     python3 - "$winzip" "$release/event-reference.json" "$tag" <<'EOF'
 import sys, zipfile
@@ -169,6 +187,8 @@ dirty=$(git -C "$root" status --porcelain --untracked-files=no -- . ':!bbport/gp
     echo 'Game: Bloodborne 1.09 (tested with CUSA03173)'
     echo 'Source: https://github.com/Amanises-Yharnam-Together/BBSC-Yharnam-Together'
 } > "$release/VERSION.txt"
+[[ -n $build ]] && echo "$build" > "$release/release-build.txt"
+[[ -n $repo_id ]] && echo "$repo_id" > "$release/release-repo.txt"
 
 cat > "$release/Yharnam-Together.sh" <<'EOF'
 #!/bin/sh

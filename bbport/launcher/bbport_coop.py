@@ -2095,6 +2095,44 @@ def allow_through_firewall(install, host):
 # By repository id, not owner/name: the id survives a rename of the owner.
 RELEASES_API = 'https://api.github.com/repositories/1405692683/releases?per_page=100'  # every one: Home's notes
 SETUP_SUFFIX = '-setup.exe'
+# A build made from another repository (a fork's CI: tools/release/fork-release.sh) names it in this file,
+# its repository id on the first line; its launcher then updates from that repository's releases.
+RELEASE_REPO_FILE = 'release-repo.txt'
+# Linux: the release is a .tar.gz (tools/make-release-linux.sh) and its .sha256.
+LINUX_SUFFIX = '-linux-x86_64.tar.gz'
+# A fork's releases of one upstream version count up in their tag ('v1.5.0-linux.1', 'v1.5.0-fork.2'):
+# VERSION.txt keeps the upstream version, which the server compares with the players', and the build's
+# number is in this file.
+RELEASE_BUILD_FILE = 'release-build.txt'
+FORK_BUILD_TAG = re.compile(r'v?(\d+(?:\.\d+)*)-(?:linux|fork|build)\.(\d+)$')
+
+
+def releases_api(install=None):
+    """RELEASES_API, or that of the repository the install's RELEASE_REPO_FILE names."""
+    try:
+        first = (Path(install) / RELEASE_REPO_FILE).read_text(encoding='utf-8').split()[0] if install else ''
+    except (OSError, IndexError):
+        first = ''
+    return f'https://api.github.com/repositories/{first}/releases?per_page=100' if first.isdigit() else RELEASES_API
+
+
+def split_tag(tag):
+    """'v1.5.0-fork.2' -> ('1.5.0', 2); any other tag -> (its version without the v, 0)."""
+    match = FORK_BUILD_TAG.match((tag or '').strip())
+    return (match.group(1), int(match.group(2))) if match else ((tag or '').strip().lstrip('v'), 0)
+
+
+def release_build_of(install):
+    """The install's build number of its version (RELEASE_BUILD_FILE), 0 without one."""
+    try:
+        text = (Path(install) / RELEASE_BUILD_FILE).read_text(encoding='utf-8').strip()
+    except OSError:
+        return 0
+    return int(text) if text.isdigit() else 0
+
+
+def update_asset_suffix(platform=sys.platform):
+    return SETUP_SUFFIX if platform == 'win32' else LINUX_SUFFIX
 
 
 def version_key(version):
@@ -2108,41 +2146,43 @@ def version_key(version):
     return numbers, 0 if match.group(2) else 1, match.group(2) or ''
 
 
-def newest_release(releases):
-    """The newest release in GitHub's /releases list that carries a setup .exe and its sum, pre-releases
-    included and drafts never: {'version', 'setup', 'sha256', 'page', 'notes'}, or None."""
+def newest_release(releases, suffix=None):
+    """The newest release in GitHub's /releases list that carries this platform's package (Windows: a setup
+    .exe; Linux: the .tar.gz) and its sum, pre-releases included and drafts never: {'version', 'build',
+    'setup', 'sha256', 'page', 'notes', 'name'}, or None."""
     if not isinstance(releases, list):
         raise ValueError('GitHub did not return a list of releases')
+    suffix = suffix or update_asset_suffix()
     best = None
     for release in releases:
         if not isinstance(release, dict) or release.get('draft') or not isinstance(release.get('tag_name'), str):
             continue
-        version = release['tag_name'].lstrip('v')
+        version, build = split_tag(release['tag_name'])
         if not version_key(version)[0]:
             continue
         assets = {asset.get('name'): asset.get('browser_download_url') for asset in release.get('assets') or []
                   if isinstance(asset, dict) and isinstance(asset.get('name'), str)}
-        setup = next((name for name in assets if name.endswith(SETUP_SUFFIX)), None)
+        setup = next((name for name in assets if name.endswith(suffix)), None)
         if not setup or not assets.get(setup + '.sha256'):
             continue
-        if best is None or version_key(version) > version_key(best['version']):
-            best = {'version': version, 'setup': assets[setup], 'sha256': assets[setup + '.sha256'],
+        if best is None or (version_key(version), build) > (version_key(best['version']), best['build']):
+            best = {'version': version, 'build': build, 'setup': assets[setup], 'sha256': assets[setup + '.sha256'],
                     'page': release.get('html_url') or '', 'notes': (release.get('body') or '')[:2000],
                     'name': setup}
     return best
 
 
-def fetch_releases(timeout=15):
+def fetch_releases(timeout=15, install=None):
     """GitHub's /releases list as it is now (raises OSError or ValueError when it cannot be read)."""
-    request = urllib.request.Request(RELEASES_API, headers={'Accept': 'application/vnd.github+json',
-                                                            'User-Agent': 'bloodborne-coop-launcher'})
+    request = urllib.request.Request(releases_api(install), headers={'Accept': 'application/vnd.github+json',
+                                                                     'User-Agent': 'bloodborne-coop-launcher'})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode('utf-8'))
 
 
-def fetch_newest_release(timeout=15):
+def fetch_newest_release(timeout=15, install=None):
     """newest_release() of what GitHub lists now (raises OSError or ValueError when it cannot be read)."""
-    return newest_release(fetch_releases(timeout))
+    return newest_release(fetch_releases(timeout, install))
 
 
 # Home's patch notes (Kaniel 2026-10-20: every release's, from the latest back to the first) are the
@@ -2194,12 +2234,13 @@ def release_notes(releases):
     return found
 
 
-def update_offer(current, release):
-    """The release when it is newer than the running version (an unknown running version, as in a
-    source tree, is offered nothing)."""
+def update_offer(current, release, build=0):
+    """The release when it is newer than the running version and build (an unknown running version, as in
+    a source tree, is offered nothing)."""
     if not release or not version_key(current)[0]:
         return None
-    return release if version_key(release['version']) > version_key(current) else None
+    return release if (version_key(release['version']), release.get('build', 0)) > (version_key(current), build) \
+        else None
 
 
 def expected_sum(text, name):
@@ -2244,6 +2285,57 @@ def setup_command(setup, install):
     A portable folder stays portable: /PORTABLE=1 writes the files and nothing else (setup.iss)."""
     return [str(setup), '/SILENT', '/NOCANCEL', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS',
             f'/DIR={Path(install)}', *(['/PORTABLE=1'] if is_portable(install) else [])]
+
+
+# Linux has no setup: the launcher unpacks the release over its own folder. A file is written next to
+# its old self and renamed over it, so a running program (the launcher's Python files) keeps its old
+# copy and nothing is ever half written. What players change is kept when the install has it.
+LINUX_KEPT = ('user', 'out', 'mods', 'bbport.ini', 'mods.json', 'patches.json', 'last_run.log', 'fsr4vk',
+              'coop-game', 'event-patch', 'bin/reshade/ReShade.ini')
+
+
+def install_linux_update(archive, install, kept=LINUX_KEPT):
+    """Unpacks ARCHIVE (the release's .tar.gz: one top folder) over INSTALL. Returns the number of files
+    written; raises OSError or ValueError (nothing outside INSTALL is ever written: no absolute paths,
+    no '..', no links pointing out)."""
+    import tarfile
+    install = Path(install).resolve()
+    written = 0
+    with tarfile.open(archive, 'r:gz') as package:
+        members = package.getmembers()
+        tops = {member.name.split('/', 1)[0] for member in members}
+        if len(tops) != 1:
+            raise ValueError('the update is not one folder')
+        for member in members:
+            relative = member.name.split('/', 1)[1] if '/' in member.name else ''
+            if not relative:
+                continue
+            parts = Path(relative).parts
+            if Path(relative).is_absolute() or '..' in parts:
+                raise ValueError(f'the update has a path out of its folder: {member.name}')
+            target = install / relative
+            if any((install / Path(*parts[:n])).exists() and '/'.join(parts[:n]) in kept
+                   for n in range(1, len(parts) + 1)):
+                continue
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            partial = target.with_name(target.name + '.update')
+            if member.issym():
+                if Path(member.linkname).is_absolute() or '..' in Path(member.linkname).parts:
+                    raise ValueError(f'the update has a link out of its folder: {member.name}')
+                partial.unlink(missing_ok=True)
+                os.symlink(member.linkname, partial)
+            elif member.isfile():
+                with package.extractfile(member) as source, open(partial, 'wb') as out:
+                    shutil.copyfileobj(source, out, 1 << 20)
+                os.chmod(partial, member.mode & 0o777)
+            else:
+                continue
+            os.replace(partial, target)
+            written += 1
+    return written
 
 
 # The portable zip (make-release.ps1, Provi 2026-10-30): the release's folder with this file in it, played

@@ -279,5 +279,33 @@ class LauncherButtonTests(unittest.TestCase):
         self.assertEqual((entry['Exe'], entry['StartDir'], entry['LaunchOptions']), (f'"{EXE}"', f'"{START}"', ''))
 
 
+class SteamArtTests(unittest.TestCase):
+    def test_the_library_pictures_go_to_every_accounts_grid_under_the_shortcuts_id(self):
+        art = Path(__file__).resolve().parents[1] / 'launcher' / 'art' / 'steam'
+        with tempfile.TemporaryDirectory() as tmp:
+            for account in ('111', '222'):
+                Path(tmp, 'userdata', account, 'config').mkdir(parents=True)
+            done, failed = steam.add_to_accounts(Path(tmp), 'Bloodborne Seamless Co-op', '/games/yt/Yharnam-Together.sh',
+                                                 '/games/yt', str(art / 'icon.png'), art=art)
+            self.assertEqual((len(done), failed), (2, []))
+            appid = steam.shortcut_id('"/games/yt/Yharnam-Together.sh"', 'Bloodborne Seamless Co-op')
+            for account in ('111', '222'):
+                grid = Path(tmp, 'userdata', account, 'config', 'grid')
+                self.assertEqual(sorted(p.name for p in grid.iterdir()),
+                                 sorted(f'{appid}{suffix}' for suffix in ('p.png', '.png', '_hero.png', '_logo.png',
+                                                                          '_icon.png', '.json')))
+
+    def test_steam_running_on_linux_is_read_from_proc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for pid, name in (('12', 'bash'), ('40', 'steamwebhelper')):
+                Path(tmp, pid).mkdir()
+                Path(tmp, pid, 'comm').write_text(name + '\n', encoding='utf-8')
+            self.assertFalse(steam.steam_running_linux(tmp))
+            Path(tmp, '77').mkdir()
+            Path(tmp, '77', 'comm').write_text('steam\n', encoding='utf-8')
+            self.assertTrue(steam.steam_running_linux(tmp))
+        self.assertIsNone(steam.steam_running_linux('/nonexistent-proc'))
+
+
 if __name__ == '__main__':
     unittest.main()

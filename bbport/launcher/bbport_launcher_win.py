@@ -63,6 +63,7 @@ COMMUNITY_SERVER = 'https://thehuntersdream.com'
 VERSION = '1.7.1'
 # GitHub's /releases list leaves nothing out (pre-releases included); /releases/latest hides them.
 RELEASES_PER_PAGE = 100
+STEAM_NAME_COOP = 'Bloodborne Seamless Co-op'  # the co-op release's name in the Steam library
 RELEASE_PAGES = 3  # newest first; more than 300 newer entries of other tags would be a repository gone wrong
 # By repository id, not owner/name: the id survives a rename of the owner, and whoever later takes an old
 # owner name (AdrianCsT was renamed to 0xCydral) cannot serve releases to this launcher.
@@ -239,6 +240,11 @@ COOP_INSTALL = os.environ.get('BB_COOP_INSTALL') == '1' or (PORT_DIR / 'event-re
 # The co-op release's name in the launcher: the repository's (Kaniel 2026-11-04,
 # Amanises-Yharnam-Together/BBSC-Yharnam-Together). The setup, its folder and shortcuts keep theirs.
 COOP_NAME, COOP_SHORT_NAME = 'BBSC: Yharnam Together', 'BBSC: Yharnam Together'
+
+
+def release_label(release):
+    """'1.5.0', or '1.5.0 (build 2)' for a fork's second build of 1.5.0."""
+    return f"{release['version']} (build {release['build']})" if release.get('build') else release['version']
 
 
 def coop_release_version():
@@ -1636,7 +1642,7 @@ def cached_patch_notes():
 def fetch_patch_notes():
     """Every release's notes as GitHub lists them now; None when they cannot be read."""
     try:
-        return bbport_coop.release_notes(bbport_coop.fetch_releases(timeout=10)) or None
+        return bbport_coop.release_notes(bbport_coop.fetch_releases(timeout=10, install=PORT_DIR)) or None
     except (OSError, ValueError):
         return None
 
@@ -3846,7 +3852,9 @@ class Launcher:
             # bottom bar, or at the start with this switch on.
             card = self.card(page, _('Updates', 'Обновления'))
             current = coop_release_version()
-            self.label(card, _('This version: v{}', 'Эта версия: v{}').format(current) if current else
+            build = bbport_coop.release_build_of(PORT_DIR)
+            self.label(card, _('This version: v{}', 'Эта версия: v{}').format(
+                release_label({'version': current, 'build': build})) if current else
                        _('This build has no release version.', 'У этой сборки нет версии релиза.'),
                        'body', MUTED).grid(row=self.next_row(card), column=0, columnspan=2, sticky='w', pady=(px(12), 0))
             self.check(card, 'auto_update', 'app', _('Update automatically when the launcher starts',
@@ -6977,7 +6985,8 @@ class Launcher:
         one shows the Update button, and with the automatic update switch on (at the start: AUTO) installs."""
         current = coop_release_version()
         try:
-            release = bbport_coop.update_offer(current, bbport_coop.fetch_newest_release())
+            release = bbport_coop.update_offer(current, bbport_coop.fetch_newest_release(install=PORT_DIR),
+                                               bbport_coop.release_build_of(PORT_DIR))
             failure = None
         except (OSError, ValueError) as error:
             release, failure = None, error
@@ -6998,13 +7007,13 @@ class Launcher:
                     self.status.configure(text=text, fg=MUTED)
                 return
             self.update_release = release
-            text = _('Update to v{}', 'Обновить до v{}').format(release['version'])
+            text = _('Update to v{}', 'Обновить до v{}').format(release_label(release))
             self.update_button.configure(text=text)
             if not self.update_button.canvas.winfo_manager():
                 self.check_button.canvas.pack_forget()
                 self.update_button.pack(side='right', padx=(0, self.px(12)), after=self.play_button.canvas)
             self.update_line.configure(text=_('Version {} is available.', 'Доступна версия {}.').format(
-                release['version']), fg=GOLD)
+                release_label(release)), fg=GOLD)
             if manual:
                 self.status.configure(text=self.update_line.cget('text'), fg=GOLD)
             if auto and self.var('auto_update', 'app').get() and not self.process:
@@ -7046,6 +7055,21 @@ class Launcher:
             except (OSError, ValueError) as error:
                 self.ui_calls.put(lambda failure=error: self.coop_update_failed(failure))
                 return
+            if sys.platform != 'win32':
+                # Linux: no setup; the release is unpacked over this folder, then the launcher starts again
+                try:
+                    bbport_coop.back_up_saves(PORT_DIR, 'before an update', prune=False)
+                except OSError:
+                    pass
+                try:
+                    bbport_coop.install_linux_update(setup, PORT_DIR)
+                except (OSError, ValueError) as error:
+                    self.ui_calls.put(lambda failure=error: self.coop_update_failed(failure))
+                    return
+                finally:
+                    Path(setup).unlink(missing_ok=True)
+                self.ui_calls.put(self.coop_restart_updated)
+                return
             # the saves as they are, in the Restore saves list, before a setup writes over the install
             # (red, 2026-11-06: "I updated with the installer and lost our save files"); a backup that
             # cannot be written (a full disk) does not stop the update, which leaves the saves alone
@@ -7055,6 +7079,18 @@ class Launcher:
                 pass
             self.ui_calls.put(lambda: self.coop_run_setup(setup))
         threading.Thread(target=work, daemon=True).start()
+
+    def coop_restart_updated(self):
+        """Linux, once the update is unpacked: this launcher closes and the new one starts in its place."""
+        self.install_bar.set(1.0)
+        self.status.configure(text=_('Updated; the launcher opens again…', 'Обновлено; лаунчер откроется снова…'),
+                              fg=GOLD)
+
+        def restart():
+            self.close()
+            script = PORT_DIR / 'launcher' / 'bbport_launcher_win.py'
+            os.execv(sys.executable, [sys.executable, str(script)])
+        self.root.after(UPDATE_HANDOVER_MS, restart)
 
     def coop_update_failed(self, error):
         self.updating = False
@@ -7232,13 +7268,24 @@ class Launcher:
                                                       'Steam запущен. Закройте Steam полностью, в том числе в области '
                                                       'уведомлений, и нажмите «Добавить в Steam» снова.'))
             return
+        # The co-op release's shortcut opens this launcher: the host's server starts here, and a team is
+        # chosen here (--play starts neither). The port alone starts the game with the saved settings.
+        play = '' if COOP_INSTALL else '--play'
         if FROZEN:
-            exe, options = PORT_DIR / 'Bloodborne.exe', ''
+            exe, options = PORT_DIR / ('BLauncher.exe' if COOP_INSTALL else 'Bloodborne.exe'), ''
+        elif sys.platform != 'win32' and (PORT_DIR / 'Yharnam-Together.sh').is_file():
+            exe, options = PORT_DIR / 'Yharnam-Together.sh', play  # the Linux release's start script
         else:
             pythonw = Path(sys.executable).with_name('pythonw.exe')
-            exe, options = pythonw if pythonw.exists() else Path(sys.executable), f'"{Path(__file__).resolve()}" --play'
-        self.collect()  # Bloodborne.exe starts the game with the saved settings
-        done, failed = bbport_steam.add_to_accounts(steam, 'Bloodborne', str(exe), str(PORT_DIR), str(exe), options)
+            python = pythonw if pythonw.exists() else Path('/usr/bin/python3') if Path('/usr/bin/python3').exists() and \
+                sys.platform != 'win32' else Path(sys.executable)
+            exe, options = python, f'"{Path(__file__).resolve()}" {play}'.strip()
+        art = ART_DIR / 'steam'
+        icon = art / 'icon.png' if (art / 'icon.png').is_file() else exe
+        name = STEAM_NAME_COOP if COOP_INSTALL else 'Bloodborne'
+        self.collect()  # the game starts with the saved settings
+        done, failed = bbport_steam.add_to_accounts(steam, name, str(exe), str(PORT_DIR), str(icon), options,
+                                                    art=art if art.is_dir() else None)
         if failed:
             text = _('Could not add the game to Steam: {}', 'Не удалось добавить игру в Steam: {}').format(
                 '; '.join(f'{path}: {error}' for path, error in failed))
@@ -7249,6 +7296,13 @@ class Launcher:
             self.messagebox.showerror('Bloodborne', text)
             return
         added = sum(result == 'added' for _path, result in done)
+        if COOP_INSTALL:
+            self.messagebox.showinfo('Bloodborne', _(
+                '{} is in your Steam library, with its pictures: {} added, {} updated (one shortcut per Steam account on '
+                'this PC). It opens this launcher, where PLAY starts the co-op (and, for the host, the server). Start '
+                'Steam again to see it. An existing shortcuts.vdf is kept as shortcuts.vdf.bak.').format(
+                    name, added, len(done) - added))
+            return
         self.messagebox.showinfo('Bloodborne', _('Bloodborne is in your Steam library: {} added, {} updated (one shortcut per Steam '
                              'account on this PC). It starts with the settings saved in this launcher. An existing '
                              'shortcuts.vdf is kept as shortcuts.vdf.bak.',

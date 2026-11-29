@@ -1019,10 +1019,65 @@ class UpdateTests(unittest.TestCase):
         self.assertLess(coop.version_key('0.3.9'), coop.version_key('0.3.10'))
         self.assertEqual(coop.version_key('nonsense')[0], ())
 
+    def test_a_forks_builds_of_one_version_count_up_and_each_platform_takes_its_package(self):
+        linux = 'YharnamTogether-v1.5.0-linux-x86_64.tar.gz'
+
+        def release(tag, names):
+            return {'tag_name': tag, 'draft': False, 'html_url': 'page', 'body': '',
+                    'assets': [{'name': n, 'browser_download_url': f'https://x/{n}'} for n in names]}
+        releases = [release('v1.5.0', ['YharnamTogether-v1.5.0-setup.exe', 'YharnamTogether-v1.5.0-setup.exe.sha256']),
+                    release('v1.5.0-linux.1', [linux, linux + '.sha256']),
+                    release('v1.5.0-fork.2', [linux, linux + '.sha256'])]
+        best = coop.newest_release(releases, coop.LINUX_SUFFIX)
+        self.assertEqual((best['version'], best['build']), ('1.5.0', 2))
+        self.assertEqual(coop.newest_release(releases, coop.SETUP_SUFFIX)['build'], 0)
+        self.assertIsNotNone(coop.update_offer('1.5.0', best, 1))
+        self.assertIsNone(coop.update_offer('1.5.0', best, 2), 'the same build is not offered again')
+        self.assertIsNone(coop.update_offer('1.5.1', best, 0), 'an older version is never offered')
+        self.assertEqual(coop.split_tag('v1.5.1-test.3'), ('1.5.1-test.3', 0))
+
+    def test_an_install_names_the_repository_it_updates_from(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(coop.releases_api(tmp), coop.RELEASES_API)
+            Path(tmp, coop.RELEASE_REPO_FILE).write_text('1467330033\n', encoding='utf-8')
+            self.assertIn('/repositories/1467330033/', coop.releases_api(tmp))
+            Path(tmp, coop.RELEASE_BUILD_FILE).write_text('3\n', encoding='utf-8')
+            self.assertEqual(coop.release_build_of(tmp), 3)
+
+    def test_a_linux_update_writes_the_release_over_the_install_and_keeps_the_players_files(self):
+        import io
+        import tarfile
+        with tempfile.TemporaryDirectory() as tmp:
+            install = Path(tmp, 'install')
+            (install / 'user').mkdir(parents=True)
+            (install / 'user' / 'save.txt').write_text('mine', encoding='utf-8')
+            (install / 'bbport.ini').write_text('mine', encoding='utf-8')
+            (install / 'VERSION.txt').write_text('old', encoding='utf-8')
+            archive = Path(tmp, 'new.tar.gz')
+            with tarfile.open(archive, 'w:gz') as package:
+                for name, text in (('top/VERSION.txt', 'new'), ('top/bbport.ini', 'shipped'), ('top/user/save.txt', 'x'),
+                                   ('top/bin/new.txt', 'new')):
+                    info = tarfile.TarInfo(name)
+                    info.size, info.mode = len(text), 0o755
+                    package.addfile(info, io.BytesIO(text.encode()))
+            self.assertEqual(coop.install_linux_update(archive, install), 2)
+            self.assertEqual((install / 'VERSION.txt').read_text(encoding='utf-8'), 'new')
+            self.assertEqual((install / 'bin' / 'new.txt').read_text(encoding='utf-8'), 'new')
+            self.assertEqual((install / 'bbport.ini').read_text(encoding='utf-8'), 'mine')
+            self.assertEqual((install / 'user' / 'save.txt').read_text(encoding='utf-8'), 'mine')
+            bad = Path(tmp, 'bad.tar.gz')
+            with tarfile.open(bad, 'w:gz') as package:
+                info = tarfile.TarInfo('top/../../escape.txt')
+                info.size = 1
+                package.addfile(info, io.BytesIO(b'x'))
+            with self.assertRaises(ValueError):
+                coop.install_linux_update(bad, install)
+            self.assertFalse(Path(tmp, 'escape.txt').exists())
+
     def test_the_newest_release_with_a_setup_is_offered_pre_releases_too(self):
         releases = [self.release('v0.3.4-local', prerelease=True), self.release('v0.4.0', draft=True),
                     self.release('v0.3.5', sums=False), self.release('v0.1.2', setup=False), self.release('v0.1.4')]
-        best = coop.newest_release(releases)
+        best = coop.newest_release(releases, coop.SETUP_SUFFIX)
         self.assertEqual(best['version'], '0.3.4-local', 'drafts and releases without a setup and its sum do not count')
         self.assertTrue(best['setup'].endswith('-setup.exe'))
         self.assertTrue(best['sha256'].endswith('.sha256'))
@@ -1031,7 +1086,7 @@ class UpdateTests(unittest.TestCase):
             coop.newest_release({'message': 'rate limited'})
 
     def test_only_a_newer_release_is_offered(self):
-        best = coop.newest_release([self.release('v0.3.4-local', prerelease=True)])
+        best = coop.newest_release([self.release('v0.3.4-local', prerelease=True)], coop.SETUP_SUFFIX)
         self.assertIs(coop.update_offer('0.3.3-local', best), best)
         self.assertIsNone(coop.update_offer('0.3.4-local', best))
         self.assertIsNone(coop.update_offer('0.3.5', best))
@@ -1050,7 +1105,7 @@ class UpdateTests(unittest.TestCase):
         import io
         from unittest import mock
         body = b'setup bytes'
-        release = coop.newest_release([self.release('v0.3.4')])
+        release = coop.newest_release([self.release('v0.3.4')], coop.SETUP_SUFFIX)
 
         class Response(io.BytesIO):
             headers = {'Content-Length': str(len(body))}

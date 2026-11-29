@@ -10,9 +10,12 @@ Steam has to be closed (it rewrites the file as it exits), the first backup is k
 replaced in one step.
 """
 import ctypes
+import json
 import os
 from pathlib import Path
+import shutil
 import struct
+import sys
 import zlib
 
 MAP, STRING, INT32, UINT64, END = 0, 1, 2, 7, 8
@@ -121,7 +124,15 @@ def add_shortcut(vdf_path, name, exe, start_dir, icon, options=''):
 
 
 def steam_folder():
-    """Steam's install folder from the registry, or None."""
+    """Steam's install folder (Windows: from the registry; Linux: the native install, else the
+    Flatpak's), or None."""
+    if sys.platform != 'win32':
+        home = Path.home()
+        for path in (home / '.steam' / 'steam', home / '.local' / 'share' / 'Steam',
+                     home / '.var' / 'app' / 'com.valvesoftware.Steam' / '.local' / 'share' / 'Steam'):
+            if (path / 'userdata').is_dir():
+                return path.resolve()
+        return None
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam') as key:
@@ -138,9 +149,28 @@ def user_configs(steam):
         if users.is_dir() else []
 
 
+def steam_running_linux(proc='/proc'):
+    """Whether a process named steam runs (its /proc/<pid>/comm): True or False, None when /proc
+    cannot be read."""
+    try:
+        pids = [entry for entry in os.listdir(proc) if entry.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, 'comm'), encoding='utf-8', errors='replace') as comm:
+                if comm.read().strip() == 'steam':
+                    return True
+        except OSError:
+            continue  # gone since the listing, or not ours to read
+    return False
+
+
 def steam_running():
     """Whether steam.exe is in the process list (read from a snapshot, no helper program started):
     True or False, or None when the list could not be read (then nothing is known)."""
+    if sys.platform != 'win32':
+        return steam_running_linux()
     from ctypes import wintypes
 
     class ProcessEntry(ctypes.Structure):
@@ -171,15 +201,47 @@ def steam_running():
         kernel32.CloseHandle(snapshot)
 
 
-def add_to_accounts(steam, name, exe, start_dir, icon, options=''):
-    """Adds the shortcut for every Steam account of STEAM (its install folder). Returns (done, failed):
-    done lists (shortcuts.vdf path, 'added' or 'updated'), failed lists (path, the error); a file that
-    cannot be written is left as it was and does not stop the others."""
+# The library's pictures for a non-Steam game: config/grid/<id><suffix> (Steam's names; the id is
+# shortcut_id's). art/steam is drawn by tools/release/steam_art.py.
+GRID_FILES = (('capsule.png', 'p.png'), ('wide.png', '.png'), ('hero.png', '_hero.png'), ('logo.png', '_logo.png'),
+              ('icon.png', '_icon.png'))
+# Where Steam draws the logo over the hero (what the library's "Adjust logo position" saves).
+LOGO_POSITION = {'nVersion': 1, 'logoPosition': {'pinnedPosition': 'BottomLeft', 'nWidthPct': 42, 'nHeightPct': 40}}
+
+
+def add_artwork(config, appid, art):
+    """Copies ART's pictures (those there) into CONFIG/grid for the shortcut APPID and pins the logo.
+    Returns the number of pictures written; raises OSError."""
+    grid = Path(config) / 'grid'
+    grid.mkdir(parents=True, exist_ok=True)
+    written = 0
+    for source, suffix in GRID_FILES:
+        path = Path(art) / source
+        if path.is_file():
+            shutil.copyfile(path, grid / f'{appid}{suffix}')
+            written += 1
+    if (Path(art) / 'logo.png').is_file():
+        (grid / f'{appid}.json').write_text(json.dumps(LOGO_POSITION), encoding='utf-8')
+    return written
+
+
+def add_to_accounts(steam, name, exe, start_dir, icon, options='', art=None):
+    """Adds the shortcut for every Steam account of STEAM (its install folder), with ART's library
+    pictures when given. Returns (done, failed): done lists (shortcuts.vdf path, 'added' or 'updated'),
+    failed lists (path, the error); a file that cannot be written is left as it was and does not stop
+    the others. Pictures that cannot be copied are not a failure: the game is in the library all the same."""
     done, failed = [], []
+    appid = shortcut_id(f'"{exe}"', name)
     for config in user_configs(steam):
         path = config / 'shortcuts.vdf'
         try:
             done.append((path, add_shortcut(path, name, exe, start_dir, icon, options)))
         except (OSError, ValueError) as error:
             failed.append((path, error))
+            continue
+        if art:
+            try:
+                add_artwork(config, appid, art)
+            except OSError:
+                pass
     return done, failed

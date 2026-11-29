@@ -1,0 +1,111 @@
+# A fork's releases for Windows and Linux, built here and published on this repository's releases page.
+# The launchers of these builds update from this repository (release-repo.txt: its id).
+#
+# Tag v<upstream version>-fork.<n> (v1.5.0-fork.2) and push the tag, or run it by hand with the tag. The
+# version is the upstream one the games and servers compare (a build plays with that upstream release);
+# n counts this fork's builds of it (release-build.txt), and the launchers' updater compares both.
+# Nothing runs in the upstream repository: every job checks it is not there.
+name: Fork release
+
+on:
+  push:
+    tags: ['v*-fork.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag to build and publish (v1.5.0-fork.2); it must exist'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    if: github.repository != 'Amanises-Yharnam-Together/BBSC-Yharnam-Together'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      build: ${{ steps.tag.outputs.build }}
+    steps:
+      - id: tag
+        shell: bash
+        run: |
+          tag='${{ github.event.inputs.tag || github.ref_name }}'
+          [[ $tag =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-fork\.([0-9]+)$ ]] || { echo "::error::$tag is not v<x.y.z>-fork.<n>"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "build=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: meta
+    runs-on: ubuntu-latest
+    # Arch's packages: the release links the system's libraries, as docs/LINUX.md builds it
+    container: archlinux:latest
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git curl clang lld cmake ninja pkgconf \
+            vulkan-headers vulkan-icd-loader fmt boost robin-map xxhash sdl3 ffmpeg protobuf \
+            nlohmann-json openssl zlib glslang spirv-tools libx11 python tk \
+            qt6-base qt6-httpserver qt6-websockets
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+          fetch-depth: 0
+      - name: Build the release
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          # 4 cores and 16 GB: no LTO, as the tested builds
+          export BB_LTO=OFF CC=clang CXX=clang++
+          bash tools/make-release-linux.sh -v '${{ needs.meta.outputs.version }}' \
+            -e tools/release/event-reference.json --build '${{ needs.meta.outputs.build }}' \
+            --repo-id '${{ github.repository_id }}' -o "$PWD/out/release-linux"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/release-linux/*.tar.gz*
+          if-no-files-found: error
+
+  windows:
+    needs: meta
+    uses: ./.github/workflows/fork-build-windows.yml
+    with:
+      tag: ${{ needs.meta.outputs.tag }}
+      version: ${{ needs.meta.outputs.version }}
+      build: ${{ needs.meta.outputs.build }}
+
+  publish:
+    needs: [meta, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag='${{ needs.meta.outputs.tag }}'
+          (cd assets && sha256sum -c ./*.sha256)
+          notes=tools/release/fork-notes/$tag.md
+          [[ -f $notes ]] || notes=tools/release/fork-notes/default.md
+          sed -e "s/@VERSION@/${{ needs.meta.outputs.version }}/g" -e "s/@BUILD@/${{ needs.meta.outputs.build }}/g" \
+              -e "s/@COMMIT@/$(git rev-parse --short HEAD)/g" "$notes" > notes.md
+          for f in assets/*.sha256; do echo "\`$(cat "$f")\`" ; done | sed 's/^/- /' >> notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" assets/* --clobber
+          else
+            gh release create "$tag" assets/* --title "Yharnam Together v${{ needs.meta.outputs.version }} (fork build ${{ needs.meta.outputs.build }}): Windows and Linux" \
+              --notes-file notes.md --prerelease
+          fi
