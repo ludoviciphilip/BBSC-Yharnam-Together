@@ -8,11 +8,131 @@ on:
       version: {type: string, required: true}
       build: {type: string, required: true}
 
+env:
+  BB_ROOT: C:\bb
+
 jobs:
   windows:
     runs-on: windows-2022
     steps:
-      - name: Not yet
+      - name: Resolve inputs
+        id: in
+        shell: bash
         run: |
-          echo "::error::the Windows build is not written yet"
-          exit 1
+          echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          echo "build=${{ inputs.build }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Submodules (the port's third-party code, the server's protobuf)
+        shell: bash
+        run: |
+          git submodule update --init --recursive --depth 1 -- \
+            server/externals/protobuf \
+            bbport/gpu/third_party/fsr-vulkan bbport/gpu/third_party/imgui \
+            bbport/gpu/third_party/magic_enum bbport/gpu/third_party/miniz \
+            bbport/gpu/third_party/xbyak bbport/third_party/LibAtrac9
+
+      - name: Cache MSYS2 package downloads
+        uses: actions/cache@v4
+        with:
+          path: C:\msys64\var\cache\pacman\pkg
+          key: msys2-clang64-pkgs-${{ hashFiles('bbport/packaging/windows/README.md') }}
+          restore-keys: msys2-clang64-pkgs-
+
+      - name: MSYS2 CLANG64 packages (bbport/packaging/windows/README.md)
+        shell: cmd
+        run: |
+          C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm" || exit /b 1
+          C:\msys64\usr\bin\bash.exe -lc "pacman -Syu --noconfirm" || exit /b 1
+          C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed git patch unzip mingw-w64-clang-x86_64-{toolchain,cmake,ninja,pkgconf,python} mingw-w64-clang-x86_64-{vulkan-headers,vulkan-loader,vulkan-memory-allocator,glslang} mingw-w64-clang-x86_64-{sdl3,fmt,boost,robin-map,xxhash,ffmpeg,zydis} mingw-w64-clang-x86_64-{spirv-tools,spirv-headers,spirv-cross} mingw-w64-clang-x86_64-{protobuf,openssl,zlib,nlohmann-json}" || exit /b 1
+
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: '3.12'
+
+      - name: WINPYTHON (a native Windows Python for PyInstaller and the `py -3.12` scripts)
+        shell: pwsh
+        run: |
+          $winPath = (python -c "import sys; print(sys.executable)").Trim()
+          $unix = "/" + $winPath.Substring(0,1).ToLower() + $winPath.Substring(2).Replace('\', '/')
+          "WINPYTHON=$unix" >> $env:GITHUB_ENV
+          # `py -3.12` (release_src.py, build-lock.ps1): setup-python does not register the py
+          # launcher, so shim it next to python.exe (early on PATH already); there is only one
+          # Python here, so the shim just drops the -3.12 version selector.
+          $dir = Split-Path $winPath
+          $shim = Join-Path $dir "py.cmd"
+          $lines = "@echo off", "setlocal", "set `"args=%*`"", "set `"args=%args:-3.12=%`"", "`"$winPath`" %args%"
+          Set-Content -Encoding ascii $shim $lines
+
+      - name: Install Qt 6.8.3 (msvc2022_64, QtHttpServer, QtWebSockets)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qthttpserver qtwebsockets'
+          cache: true
+
+      - name: QT_ROOT (make-release.ps1/env.ps1 look for it)
+        shell: pwsh
+        run: "'QT_ROOT=' + $env:QT_ROOT_DIR >> $env:GITHUB_ENV"
+
+      - name: Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                     "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
+          if (-not $iscc) { choco install innosetup -y }
+
+      - name: Cache BB_ROOT (DLSS SDK, fetch_fsr4_assets, package.sh's PkgTool/ReShade/XeSS)
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\bb\DLSS
+            C:\bb\cache\fsr4
+            bbport\out\pkgtool-cache
+            bbport\out\reshade-cache
+            bbport\out\xess-cache
+          key: bb-caches-${{ hashFiles('bbport/packaging/windows/package.sh', 'bbport/packaging/windows/build_dlss.sh', 'bbport/tools/fetch_fsr4_assets.sh') }}
+          restore-keys: bb-caches-
+
+      - name: DLSS SDK (github.com/NVIDIA/DLSS)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\bb\DLSS\.git")) {
+            New-Item -ItemType Directory -Force C:\bb | Out-Null
+            git clone --depth 1 https://github.com/NVIDIA/DLSS C:\bb\DLSS
+          }
+
+      - name: Build the release (tools/make-release.ps1)
+        shell: pwsh
+        env:
+          BB_BUILD_LOCK_HELD: '1'  # no build-lock.ps1 queueing on a fresh CI runner
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\tools\make-release.ps1 -Version '${{ steps.in.outputs.version }}' `
+            -EventReference (Resolve-Path 'tools\release\event-reference.json') `
+            -Build '${{ steps.in.outputs.build }}' -RepoId '${{ github.repository_id }}' `
+            -Repo 'ludoviciphilip/BBSC-Yharnam-Together' -AllowDirty `
+            -DlssSdk 'C:\bb\DLSS' -Out 'C:\bb\release'
+
+      - name: Collect the assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out\release-windows | Out-Null
+          Copy-Item C:\bb\release\YharnamTogether-*-setup.exe, C:\bb\release\YharnamTogether-*-setup.exe.sha256, `
+                    C:\bb\release\YharnamTogether-*-portable.zip, C:\bb\release\YharnamTogether-*-portable.zip.sha256 `
+                    out\release-windows\
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/release-windows/*
+          if-no-files-found: error

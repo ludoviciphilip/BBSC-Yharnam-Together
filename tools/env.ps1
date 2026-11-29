@@ -6,5 +6,6 @@ if (-not $env:BB_ROOT) { $env:BB_ROOT = "C:\bb" }
 $vs = & vswhere.exe -products * -latest -property installationPath
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
-$env:Path = "C:\Program Files\LLVM\bin;C:\Qt\6.8.3\msvc2022_64\bin;" + $env:Path
-$env:CMAKE_PREFIX_PATH = "C:\Qt\6.8.3\msvc2022_64"
+if (-not $env:QT_ROOT) { $env:QT_ROOT = "C:\Qt\6.8.3\msvc2022_64" }
+$env:Path = "C:\Program Files\LLVM\bin;$env:QT_ROOT\bin;" + $env:Path
+$env:CMAKE_PREFIX_PATH = $env:QT_ROOT
