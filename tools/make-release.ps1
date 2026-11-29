@@ -34,10 +34,18 @@
 #   -NotesFile      with -Publish, required: the release's what's-new list (bullets, under bold
 #                   sub-headings if wanted, no what's-new heading). Discord posts only this list
 #   -Iscc           Inno Setup 6's ISCC.exe (default: its per-user or Program Files install)
+#   -EventReference a ready event-reference.json (the tested event files' hashes) to copy in
+#                   instead of hashing -GameDir; for CI, which has no game (tools\release\event-reference.json)
+#   -Build          a fork's build number of this upstream version: written to release-build.txt
+#   -RepoId         the GitHub repository id whose releases the launcher updates from: written to
+#                   release-repo.txt
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$')][string]$Version,
     [string]$Out,
     [string]$GameDir,
+    [string]$EventReference,
+    [string]$Build,
+    [string]$RepoId,
     [string]$DlssSdk,
     [string]$DlssDir,
     [switch]$NoDlss,
@@ -242,6 +250,13 @@ Copy-Item (Join-Path $root "backend\*.py"), (Join-Path $root "backend\ss_info_te
 Write-Utf8 (Join-Path $backend "notice.txt") ""
 
 # The event files this release is tested with, as hashes only: setup compares each player's own.
+if ($EventReference) {
+    if (-not (Test-Path $EventReference)) { throw "-EventReference $EventReference not found" }
+    $data = Get-Content -Raw $EventReference | ConvertFrom-Json
+    if (-not $data.files) { throw "-EventReference $EventReference has no files" }
+    Write-Utf8 (Join-Path $release "event-reference.json") ((Get-Content -Raw $EventReference).TrimEnd("`r", "`n") + "`n")
+    Write-Host "  event-reference.json: taken from $EventReference"
+} else {
 if (-not $GameDir) { $GameDir = Join-Path $env:BB_ROOT "rig\port\game\CUSA03173" }
 $gameEvents = Join-Path $GameDir "dvdroot_ps4\event"
 if (Test-Path (Join-Path $gameEvents "common.emevd.dcx")) {
@@ -267,6 +282,7 @@ if (Test-Path (Join-Path $gameEvents "common.emevd.dcx")) {
 } else {
     Write-Host "  No game events at $gameEvents (-GameDir): the release has no event-reference.json, so setup cannot tell players whether their event files match" -ForegroundColor Yellow
 }
+}
 
 $built = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'")
 Write-Utf8 (Join-Path $release "VERSION.txt") (@(
@@ -276,6 +292,8 @@ Write-Utf8 (Join-Path $release "VERSION.txt") (@(
     "Game: Bloodborne 1.09 (tested with CUSA03173)",
     "Source: https://github.com/$Repo"
 ) -join "`r`n")
+if ($Build) { Write-Utf8 (Join-Path $release "release-build.txt") $Build }
+if ($RepoId) { Write-Utf8 (Join-Path $release "release-repo.txt") $RepoId }
 
 # --- 4. check and setup -------------------------------------------------------------------------
 # The scripts must run inside the release's BLauncher.exe as they would with python: mods.py's
