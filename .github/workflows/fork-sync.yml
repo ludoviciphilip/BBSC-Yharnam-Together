@@ -1,0 +1,94 @@
+# Keeps this fork's releases on the upstream's version: once a day, when the upstream repository has
+# published a newer release than this fork has built, merges its tag into this branch, tags
+# v<version>-fork.1 and starts fork-release.yml for it. A merge with conflicts changes nothing and
+# opens an issue that names the files (one per upstream version).
+# Scheduled workflows run from the default branch: this one has to be on it.
+name: Fork sync
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: Amanises-Yharnam-Together/BBSC-Yharnam-Together
+
+jobs:
+  sync:
+    if: github.repository != 'Amanises-Yharnam-Together/BBSC-Yharnam-Together'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compare
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api "repos/$UPSTREAM/releases?per_page=100" > upstream.json
+          git tag -l 'v*-fork.*' > fork-tags.txt
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, re
+          def key(v):
+              m = re.match(r'(\d+)\.(\d+)\.(\d+)$', v)
+              return tuple(map(int, m.groups())) if m else None
+          up = [r['tag_name'].lstrip('v') for r in json.load(open('upstream.json'))
+                if not r.get('draft') and key(r['tag_name'].lstrip('v'))]
+          ours = [m.group(1) for t in open('fork-tags.txt').read().split()
+                  if (m := re.match(r'v(\d+\.\d+\.\d+)-fork\.\d+$', t))]
+          newest = max(up, key=key, default='')
+          built = max(ours, key=key, default='')
+          print(f'upstream={newest}')
+          print(f'built={built}')
+          print(f"newer={'yes' if newest and (not built or key(newest) > key(built)) else 'no'}")
+          EOF
+          cat "$GITHUB_OUTPUT"
+      - name: Merge the upstream release
+        if: steps.compare.outputs.newer == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.compare.outputs.upstream }}
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" "refs/tags/v$VERSION:refs/tags/upstream-v$VERSION"
+          if ! git merge --no-edit -m "Merge upstream v$VERSION" "upstream-v$VERSION"; then
+            files=$(git diff --name-only --diff-filter=U | sed 's/^/- `/; s/$/`/')
+            git merge --abort
+            title="Upstream v$VERSION: the merge has conflicts"
+            if ! gh issue list --state open --search "$title in:title" --json title --jq '.[].title' | grep -qxF "$title"; then
+              printf 'The upstream released v%s. Merging it into `%s` conflicts in:\n\n%s\n\nMerge it by hand, then push a tag `v%s-fork.1` to build and publish it.\n' \
+                "$VERSION" "$GITHUB_REF_NAME" "$files" "$VERSION" > issue.md
+              gh issue create --title "$title" --body-file issue.md
+            fi
+            exit 1
+          fi
+          tag="v$VERSION-fork.1"
+          git tag "$tag"
+          git push origin "HEAD:$GITHUB_REF_NAME" "$tag"
+          # a tag pushed with this token starts no workflow; a dispatch does
+          gh workflow run fork-release.yml --ref "$GITHUB_REF_NAME" -f tag="$tag"
+      - name: Say what failed
+        if: failure() && steps.compare.outputs.newer == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.compare.outputs.upstream }}
+        shell: bash
+        run: |
+          # a conflict has its own issue; anything else (a push the token may not make: the upstream
+          # changed .github/workflows) gets this one
+          gh issue list --state open --json title --jq '.[].title' | grep -q "^Upstream v$VERSION" && exit 0
+          gh issue create --title "Upstream v$VERSION: the fork sync failed" \
+            --body "See ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Merge v$VERSION by hand, then push a tag \`v$VERSION-fork.1\`."
