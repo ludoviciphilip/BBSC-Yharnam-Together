@@ -121,12 +121,14 @@ jobs:
           BB_BUILD_LOCK_HELD: '1'  # no build-lock.ps1 queueing on a fresh CI runner
         run: |
           $ErrorActionPreference = "Stop"
-          # what git counts as changed (VERSION.txt says so; -AllowDirty lets the build go on)
+          # install-qt-action leaves its log in the checkout: git would count it, and VERSION.txt would
+          # call the release a test build
+          Remove-Item -Force -ErrorAction SilentlyContinue aqtinstall.log
           git status --porcelain --ignore-submodules=dirty
           .\tools\make-release.ps1 -Version '${{ steps.in.outputs.version }}' `
             -EventReference (Resolve-Path 'tools\release\event-reference.json') `
             -Build '${{ steps.in.outputs.build }}' -RepoId '${{ github.repository_id }}' `
-            -Repo 'ludoviciphilip/BBSC-Yharnam-Together' -AllowDirty `
+            -Repo 'ludoviciphilip/BBSC-Yharnam-Together' `
             -DlssSdk 'C:\bb\DLSS' -Out 'C:\bb\release'
 
       - name: Collect the assets
