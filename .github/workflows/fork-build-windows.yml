@@ -131,6 +131,11 @@ jobs:
             -Repo 'ludoviciphilip/BBSC-Yharnam-Together' `
             -DlssSdk 'C:\bb\DLSS' -Out 'C:\bb\release'
 
+      - name: What the build changed in the checkout
+        if: always()
+        shell: bash
+        run: git status --porcelain --untracked-files=no
+
       - name: Collect the assets
         shell: pwsh
         run: |
