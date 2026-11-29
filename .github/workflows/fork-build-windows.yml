@@ -124,7 +124,7 @@ jobs:
           .\tools\make-release.ps1 -Version '${{ steps.in.outputs.version }}' `
             -EventReference (Resolve-Path 'tools\release\event-reference.json') `
             -Build '${{ steps.in.outputs.build }}' -RepoId '1467330033' `
-            -Repo 'ludoviciphilip/BBSC-Yharnam-Together' `
+            -Repo 'ludoviciphilip/BBSC-Yharnam-Together' -AllowDirty `
             -DlssSdk 'C:\bb\DLSS' -Out 'C:\bb\release'
 
       - name: Collect the assets
