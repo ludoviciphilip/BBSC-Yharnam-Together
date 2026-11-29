@@ -68,11 +68,12 @@ jobs:
           $unix = "/" + $winPath.Substring(0,1).ToLower() + $winPath.Substring(2).Replace('\', '/')
           "WINPYTHON=$unix" >> $env:GITHUB_ENV
           # `py -3.12` (release_src.py, build-lock.ps1): setup-python does not register the py
-          # launcher, so shim it next to python.exe (early on PATH already).
+          # launcher, so shim it next to python.exe (early on PATH already); there is only one
+          # Python here, so the shim just drops the -3.12 version selector.
           $dir = Split-Path $winPath
           $shim = Join-Path $dir "py.cmd"
-          Set-Content -Encoding ascii $shim "@echo off`r`n`"$winPath`" %*"
-          Copy-Item $shim (Join-Path $dir "py-3.12.cmd")
+          $lines = "@echo off", "setlocal", "set `"args=%*`"", "set `"args=%args:-3.12=%`"", "`"$winPath`" %args%"
+          Set-Content -Encoding ascii $shim $lines
 
       - name: Install Qt 6.8.3 (msvc2022_64, QtHttpServer, QtWebSockets)
         uses: jurplel/install-qt-action@v4
