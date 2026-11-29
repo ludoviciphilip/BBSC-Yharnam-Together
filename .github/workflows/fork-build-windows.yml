@@ -23,6 +23,10 @@ jobs:
           echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           echo "build=${{ inputs.build }}" >> "$GITHUB_OUTPUT"
 
+      - name: Line endings as committed
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag }}
@@ -117,6 +121,8 @@ jobs:
           BB_BUILD_LOCK_HELD: '1'  # no build-lock.ps1 queueing on a fresh CI runner
         run: |
           $ErrorActionPreference = "Stop"
+          # what git counts as changed (VERSION.txt says so; -AllowDirty lets the build go on)
+          git status --porcelain --ignore-submodules=dirty
           .\tools\make-release.ps1 -Version '${{ steps.in.outputs.version }}' `
             -EventReference (Resolve-Path 'tools\release\event-reference.json') `
             -Build '${{ steps.in.outputs.build }}' -RepoId '${{ github.repository_id }}' `
