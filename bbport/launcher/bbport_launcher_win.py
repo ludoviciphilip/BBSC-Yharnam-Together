@@ -1739,7 +1739,10 @@ class Motion:
             if done:
                 done()
             return
-        step(start)
+        try:
+            step(start)
+        except self.tcl_error:  # the widget is already gone: nothing to animate
+            return
         self.tweens[key] = (time.perf_counter(), ms / 1000, start, end, step, done, ease)
         self.kick()
 
@@ -3261,11 +3264,22 @@ class Launcher:
             widget = getattr(widget, 'master', None)
         if hot is self.hot_card:
             return
-        for card, target in ((self.hot_card, 0.0), (hot, 1.0)):
-            if card is not None:
-                self.motion.tween((id(card), 'glow'), 180, getattr(card, 'glow', 1.0 - target), target,
-                                  lambda v, c=card: self.light(c, v))
-        self.hot_card = hot
+        previous, self.hot_card = self.hot_card, hot  # first: a dead card must not stay "hot" forever
+        for card, target in ((previous, 0.0), (hot, 1.0)):
+            if card is None:
+                continue
+            if not self.card_alive(card):  # a page rebuilt under the pointer: drop the old card
+                self.cards.discard(card)
+                self.motion.cancel((id(card), 'glow'))
+                continue
+            self.motion.tween((id(card), 'glow'), 180, getattr(card, 'glow', 1.0 - target), target,
+                              lambda v, c=card: self.light(c, v))
+
+    def card_alive(self, card):
+        try:
+            return bool(card.winfo_exists())
+        except self.tk.TclError:
+            return False
 
     def light(self, card, value):
         card.glow = value
