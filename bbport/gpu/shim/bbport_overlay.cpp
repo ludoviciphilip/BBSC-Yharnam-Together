@@ -1934,20 +1934,21 @@ void UpscalerTab() {
     const bool upscaler_on = s.upscaler != BbSettings::UpscalerOff;
     const bool taa = s.upscaler == BbSettings::UpscalerTaa;
     static char preset_names[BbSettings::PresetCount][64];
-    for (int i = 0; i < BbSettings::PresetCount; ++i) {
-        const float scale = BbSettings::PresetScale(i);
+    for (int i = 0; i < BbSettings::PresetCount; ++i) { // menu positions (BbSettings::PresetOrder)
+        const int preset = BbSettings::PresetAt(i);
+        const float scale = BbSettings::PresetScale(preset);
         const BbSettings::OutputSize output = BbSettings::CurrentOutput();
-        std::snprintf(preset_names[i], sizeof(preset_names[i]), "%s  %dx%d", BbSettings::PresetName(i),
+        std::snprintf(preset_names[i], sizeof(preset_names[i]), "%s  %dx%d", BbSettings::PresetName(preset),
                       int(std::lround(output.width / scale / 2) * 2),
                       int(std::lround(output.height / scale / 2) * 2));
     }
-    Choice("preset", T("Quality preset", "Пресет качества"), taa ? BbSettings::NativeAA : s.preset.load(),
+    Choice("preset", T("Quality preset", "Пресет качества"), BbSettings::PresetPosition(taa ? BbSettings::NativeAA : s.preset.load()),
            BbSettings::PresetCount, [](int i) { return preset_names[i]; }, [](int) { return true; },
            T("Native AA: the upscaler only anti-aliases. The other presets render the scene below "
              "the output resolution (the size shown); the UI stays at the output resolution.",
              "Native AA: апскейлер только сглаживает. Остальные пресеты рисуют сцену ниже "
              "разрешения вывода (показан размер); интерфейс — в разрешении вывода."),
-           upscaler_on && !taa, [&](int i) { Store(s.preset, i, true); });
+           upscaler_on && !taa, [&](int i) { Store(s.preset, BbSettings::PresetAt(i), true); });
     DlssModelRow();
     Toggle("sharpen", T("Sharpening", "Резкость"), s.sharpen,
            T("RCAS sharpening after the upscaler.", "Повышение резкости RCAS после апскейлера."),

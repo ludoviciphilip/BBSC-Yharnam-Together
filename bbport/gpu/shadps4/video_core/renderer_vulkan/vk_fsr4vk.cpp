@@ -12,6 +12,7 @@
 #include <type_traits>
 
 #include "video_core/renderer_vulkan/vk_fsr4vk.h"
+#include "video_core/renderer_vulkan/scene_resolution.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -454,7 +455,7 @@ struct Fsr4Vk::Impl {
                 return false;
             }
         }
-        if (!SelectPreset(std::clamp(f.preset, 0, 4))) {
+        if (!SelectPreset(SceneResolution::ModelPreset(f.preset))) {
             return false;
         }
         // The provider's slot ring holds FramesInFlight frames: the oldest must be done.

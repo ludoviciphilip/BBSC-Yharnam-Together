@@ -423,6 +423,7 @@ PT_BR = {
     "Quality (x1.5)": "Qualidade (x1.5)",
     "Balanced (x1.7)": "Balanceado (x1.7)",
     "Performance (x2)": "Desempenho (x2)",
+    "Performance+ (x2.4)": "Desempenho+ (x2.4)",
     "Ultra Performance (x3)": "Desempenho extremo (x3)",
     # Effects
     "Эффекты игры": "Efeitos do jogo",

@@ -44,7 +44,23 @@ inline bool IsFsr4(int upscaler) {
 /// Frame generation's provider (bbport.ini frame_gen_provider): FSR 3.1 on any GPU, DLSS Frame
 /// Generation on a GeForce RTX 40 (2x) or RTX 50 (up to 4x). BbFrameGenPace::Provider values.
 enum FrameGenProvider : int { FrameGenFsr3 = 1, FrameGenDlss = 2 };
-enum Preset : int { NativeAA = 0, Quality, Balanced, Performance, UltraPerformance, PresetCount };
+// PerformancePlus (x2.4, ~42% per axis) came after the others: bbport.ini keeps the numbers it
+// had, and the menus list the presets by scale (PresetOrder).
+enum Preset : int { NativeAA = 0, Quality, Balanced, Performance, UltraPerformance, PerformancePlus,
+                    PresetCount };
+/// The presets as the menus list them, from the sharpest to the fastest.
+inline constexpr int PresetOrder[PresetCount] = {NativeAA,    Quality,          Balanced,
+                                                 Performance, PerformancePlus, UltraPerformance};
+/// The preset at a menu position, and a preset's menu position.
+constexpr int PresetAt(int position) {
+    return PresetOrder[position < 0 ? 0 : position >= PresetCount ? PresetCount - 1 : position];
+}
+constexpr int PresetPosition(int preset) {
+    for (int i = 0; i < PresetCount; ++i) {
+        if (PresetOrder[i] == preset) return i;
+    }
+    return 0;
+}
 enum DebugView : int { DebugNone = 0, DebugReactive = 1, DebugMotion = 2, DebugViewCount };
 /// The menus' languages: every one the game has (bbport_menu_texts.inc, written by
 /// scripts/menu_texts.py). English and Russian live in the sources, the rest in the table.

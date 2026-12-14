@@ -15,6 +15,7 @@
 #include "ffx_vk_fsr4_v07_assets.h"
 #include "bbport_settings.h"
 #include "video_core/renderer_vulkan/fsr411/fsr411.h"
+#include "video_core/renderer_vulkan/scene_resolution.h"
 #include "video_core/renderer_vulkan/vk_fsr4vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -287,7 +288,7 @@ struct Fsr4Upscaler::Impl {
         g.output = {f.output.image, f.output.view, f.output.width, f.output.height};
         g.render_width = f.render_width;
         g.render_height = f.render_height;
-        g.ultra_performance = f.preset >= 4;
+        g.ultra_performance = SceneResolution::ModelPreset(f.preset) == 4;
         g.jitter[0] = f.jitter[0];
         g.jitter[1] = f.jitter[1];
         g.motion_scale[1] = BbToggle::Disabled(BbToggle::Fsr4MotionYFlip) ? -1.0f : 1.0f;
@@ -320,7 +321,7 @@ struct Fsr4Upscaler::Impl {
             Fail("the GPU lacks INT8 dot product / compute derivative support", true);
             return false;
         }
-        const int preset = std::clamp(f.preset, 0, 4);
+        const int preset = SceneResolution::ModelPreset(f.preset);
         if (!context_ok || preset != model || f.output.width != out_width ||
             f.output.height != out_height) {
             Destroy(true);

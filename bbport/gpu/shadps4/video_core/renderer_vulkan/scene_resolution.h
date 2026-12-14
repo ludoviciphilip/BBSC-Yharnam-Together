@@ -12,10 +12,16 @@ struct Size {
 };
 inline Size ForPreset(int preset, Size output = {}) {
     // Even dimensions for half-resolution effects; match the preset labels exactly.
-    constexpr std::array<double, 5> scales{1.0, 1.5, 1.7, 2.0, 3.0};
-    const double scale = scales[std::clamp(preset, 0, 4)];
+    // bbport.ini numbers: 5 is Performance+ (x2.4), between Performance and Ultra Performance.
+    constexpr std::array<double, 6> scales{1.0, 1.5, 1.7, 2.0, 3.0, 2.4};
+    const double scale = scales[std::clamp(preset, 0, 5)];
     return {uint32_t(std::max(1l, std::lround(output.width / scale / 2)) * 2),
             uint32_t(std::max(1l, std::lround(output.height / scale / 2)) * 2)};
+}
+/// The FSR 4 model of a preset (0 native .. 4 ultra performance): Performance+ renders below
+/// Performance's size, inside the Performance model's range (Ultra Performance's maximum is smaller).
+constexpr int ModelPreset(int preset) {
+    return preset == 5 ? 3 : std::clamp(preset, 0, 4);
 }
 constexpr uint32_t Pack(Size size) { return size.width | (size.height << 16); }
 constexpr Size Unpack(uint32_t packed) {

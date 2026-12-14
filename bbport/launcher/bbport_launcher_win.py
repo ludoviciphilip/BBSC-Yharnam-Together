@@ -384,7 +384,7 @@ UPSCALERS = [('dlss', ('DLSS (NVIDIA GeForce RTX)',)),
              ('taa', ('TAA (native resolution anti-aliasing)', 'TAA (нативное сглаживание)')),
              ('off', ('Off', 'Выключен'))]
 PRESETS = [('0', ('Native AA (×1.0)',)), ('1', ('Quality (×1.5)',)), ('2', ('Balanced (×1.7)',)),
-           ('3', ('Performance (×2)',)), ('4', ('Ultra Performance (×3)',))]
+           ('3', ('Performance (×2)',)), ('5', ('Performance+ (×2.4)',)), ('4', ('Ultra Performance (×3)',))]
 # Kaniel 2026-10-24: the output resolutions are the monitor's own (any shape: 21:9, 32:9, 16:10,
 # 4:3), as the game's menus offer them (gpu/shim/bbport_output_sizes.h); output_choices below.
 STANDARD_OUTPUTS = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]

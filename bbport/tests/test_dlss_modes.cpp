@@ -31,5 +31,16 @@ int main() {
         assert(Preset(PresetK, quality) == PresetK);
         assert(Preset(10, quality) == 10); // J
     }
+    // Performance+ (bbport.ini 5, x2.4) runs DLSS's Performance mode with its sharper model, and
+    // FSR 4 the Performance model (its render size is below Performance's, above Ultra's maximum).
+    for (const Vulkan::SceneResolution::Size output : {Vulkan::SceneResolution::Size{1920, 1080},
+                                                       {2560, 1440}, {3840, 2160}}) {
+        const auto render = ForPreset(5, output);
+        const auto performance = ForPreset(3, output), ultra = ForPreset(4, output);
+        assert(render.width < performance.width && render.width > ultra.width);
+        assert(QualityForScale(float(output.width) / float(render.width)) == 3);
+    }
+    assert(ForPreset(5, {3840, 2160}).width == 1600 && ForPreset(5, {3840, 2160}).height == 900);
+    assert(Vulkan::SceneResolution::ModelPreset(5) == 3 && Vulkan::SceneResolution::ModelPreset(4) == 4);
     std::puts("dlss modes: ok");
 }

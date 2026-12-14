@@ -213,7 +213,7 @@ void Fill(const BbSettings::Values& s, int* values) {
     }
     values[AspectField] = std::clamp(s.aspect.load(), 0, BbSettings::AspectModeCount - 1);
     values[Upscaler] = s.upscaler;
-    values[Preset] = s.preset;
+    values[Preset] = BbSettings::PresetPosition(s.preset);
     // One slider for both: 0 is sharpening off.
     values[Sharpness] =
         s.sharpen ? std::clamp(int(std::lround(s.sharpness / SharpnessStep)), 1, SharpnessSteps - 1) : 0;
@@ -293,10 +293,12 @@ void DefineTexts() {
     // Sliders and toggles first, the pop-up list last: a list opens downwards over the rows
     // below it, and their values showed through it.
     row(Preset, "Quality preset", "Пресет",
-        "Scene resolution: 0-1 Native AA, 2-3 Quality, 4-6 Balanced, 7-8 Performance, 9-10 Ultra",
-        "Разрешение сцены: 0-1 Native AA, 2-3 Quality, 4-6 Balanced, 7-8 Performance, 9-10 Ultra",
+        "Scene resolution: Native AA, Quality, Balanced, Performance, Performance+, Ultra",
+        "Разрешение сцены: Native AA, Quality, Balanced, Performance, Performance+, Ultra",
+        // In BbSettings::PresetOrder (Fill and Apply convert): Performance+ is bbport.ini's 5.
         {AddText("Native AA", "Native AA"), AddText("Quality", "Quality"), AddText("Balanced", "Balanced"),
-         AddText("Performance", "Performance"), AddText("Ultra Performance", "Ultra Performance")},
+         AddText("Performance", "Performance"), AddText("Performance+", "Performance+"),
+         AddText("Ultra Performance", "Ultra Performance")},
         Kind::Steps);
     row(Sharpness, "Sharpness", "Резкость", "RCAS after the upscaler: 0 off, 10 strongest",
         "RCAS после апскейлера: 0 выкл, 10 сильнее всего", {}, Kind::Slider);
@@ -1135,7 +1137,7 @@ void Poll() {
     s.aspect = std::clamp(values[AspectField], 0, BbSettings::AspectModeCount - 1);
     const int upscaler = std::clamp(values[Upscaler], 0, BbSettings::UpscalerCount - 1);
     s.upscaler = UpscalerAvailable(upscaler) ? upscaler : int(BbSettings::UpscalerFsr3);
-    s.preset = std::clamp(values[Preset], 0, BbSettings::PresetCount - 1);
+    s.preset = BbSettings::PresetAt(values[Preset]);
     s.sharpen = values[Sharpness] != 0;
     if (values[Sharpness] != 0) {
         s.sharpness = std::clamp(values[Sharpness], 0, SharpnessSteps - 1) * SharpnessStep;
